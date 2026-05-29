@@ -1,0 +1,127 @@
+# --- Upload dataset ZIP in Google Colab ---
+from google.colab import files
+uploaded = files.upload()  # Opens file picker to upload the dataset ZIP
+
+import zipfile
+import os
+
+# --- Paths for ZIP file and extraction ---
+zip_path = "Damage Severity.v6i.multiclass.zip"
+extract_path = "damage_severity_dataset"
+
+# --- Extract the ZIP file to the dataset folder ---
+with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+    zip_ref.extractall(extract_path)
+
+# --- Verify extraction ---
+print("Extracted to:", os.listdir(extract_path))
+for root, dirs, files in os.walk(extract_path):
+    for file in files:
+        if file.endswith(".csv"):  # Print all CSV files (labels/annotations)
+            print(os.path.join(root, file))
+
+# --- Load training CSV into pandas DataFrame ---
+import pandas as pd
+TRAIN_CSV = "damage_severity_dataset/train/_classes.csv"
+train_df = pd.read_csv(TRAIN_CSV)
+
+print(train_df.columns)  # Print column names to verify
+print(train_df.head())   # Print first few rows
+
+# --- Define paths for train, validation, test datasets ---
+TRAIN_CSV = "damage_severity_dataset/train/_classes.csv"
+VALID_CSV = "damage_severity_dataset/valid/_classes.csv"
+TEST_CSV  = "damage_severity_dataset/test/_classes.csv"
+
+TRAIN_DIR = "damage_severity_dataset/train"
+VALID_DIR = "damage_severity_dataset/valid"
+TEST_DIR  = "damage_severity_dataset/test"
+
+# --- Import libraries for deep learning ---
+import numpy as np
+import tensorflow as tf
+from tensorflow.keras.preprocessing.image import ImageDataGenerator
+from tensorflow.keras.applications import MobileNetV2
+from tensorflow.keras.layers import Dense, Dropout, GlobalAveragePooling2D
+from tensorflow.keras.models import Model
+from tensorflow.keras.optimizers import Adam
+
+# --- Load CSVs for training and validation ---
+DATASET_DIR = "damage_severity_dataset"
+TRAIN_CSV = os.path.join(DATASET_DIR, "train/_classes.csv")
+VALID_CSV = os.path.join(DATASET_DIR, "valid/_classes.csv")
+
+TRAIN_DIR = os.path.join(DATASET_DIR, "train")
+VALID_DIR = os.path.join(DATASET_DIR, "valid")
+
+train_df = pd.read_csv(TRAIN_CSV)
+valid_df = pd.read_csv(VALID_CSV)
+
+# --- Clean column names (remove spaces) ---
+train_df.columns = [c.strip() for c in train_df.columns]
+valid_df.columns = [c.strip() for c in valid_df.columns]
+
+print("Train samples:", len(train_df))
+print("Validation samples:", len(valid_df))
+
+# --- Image Data Generators for preprocessing ---
+datagen = ImageDataGenerator(rescale=1./255)  # Normalize pixel values to 0-1
+
+# --- Training generator ---
+train_gen = datagen.flow_from_dataframe(
+    dataframe=train_df,
+    directory=TRAIN_DIR,
+    x_col="filename",                  # Column with image filenames
+    y_col=["Minor", "Moderate", "Severe"],  # One-hot encoded labels
+    target_size=(224,224),             # Resize images for MobileNetV2
+    batch_size=32,
+    class_mode="raw",                  # Output raw labels (one-hot)
+    shuffle=True                       # Shuffle data for training
+)
+
+# --- Validation generator ---
+valid_gen = datagen.flow_from_dataframe(
+    dataframe=valid_df,
+    directory=VALID_DIR,
+    x_col="filename",
+    y_col=["Minor", "Moderate", "Severe"],
+    target_size=(224,224),
+    batch_size=32,
+    class_mode="raw",
+    shuffle=False                       # No shuffle for validation
+)
+
+# --- Build the model using MobileNetV2 as backbone ---
+base_model = MobileNetV2(
+    weights="imagenet",    # Use pretrained ImageNet weights
+    include_top=False,     # Remove top layers (we will add our own)
+    input_shape=(224,224,3)
+)
+base_model.trainable = False  # Freeze the backbone to use pretrained features
+
+# --- Add custom classification head ---
+x = GlobalAveragePooling2D()(base_model.output)  # Reduce feature maps to 1D
+x = Dropout(0.3)(x)                              # Regularization to prevent overfitting
+output = Dense(3, activation="softmax")(x)       # 3-class output: Minor, Moderate, Severe
+
+model = Model(inputs=base_model.input, outputs=output)
+
+# --- Compile the model ---
+model.compile(
+    optimizer=Adam(1e-4),                # Adam optimizer with low learning rate
+    loss="categorical_crossentropy",     # Multi-class classification loss
+    metrics=["accuracy"]                 # Monitor accuracy
+)
+
+# --- Train the model ---
+history = model.fit(
+    train_gen,
+    validation_data=valid_gen,
+    epochs=50                             # Train for 50 epochs
+)
+
+# --- Save the trained model ---
+os.makedirs("models/severity_model", exist_ok=True)
+model.save("models/severity_model/severity_classifier.keras")
+print("✅ Model saved at models/severity_model/severity_classifier.keras")
+

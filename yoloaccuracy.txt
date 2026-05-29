@@ -1,0 +1,3 @@
+yolo detect val model=models/imagebest.pt data=dataset/Car/data.yaml
+
+
